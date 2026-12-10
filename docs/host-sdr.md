@@ -343,6 +343,41 @@ The in-process server runs the radio loop in its own thread with `SCHED_FIFO`
 when the process has `CAP_SYS_NICE` (or runs as root), which keeps the FIFO
 serviced within its 2 ms window at 125000 samples/s.
 
+### meshtasticd YAML
+
+`tools/meshtastic_yaml_to_device.py` reads a meshtasticd `Lora:` block
+(`/etc/meshtasticd/config.yaml` or a `config.d` file) and prints the device
+string for the local backend. It needs PyYAML and never touches the radio.
+
+```bash
+tools/meshtastic_yaml_to_device.py /etc/meshtasticd/config.d/lora-MeshAdv-Mini-900M22S.yaml
+```
+
+It reads `Module` (must be `lr2021`), `spidev` (default `spidev0.0`),
+`spiSpeed`, `gpiochip`, `Busy`, `Reset` (a map with `pin`/`line`/`gpiochip`,
+or a bare line number), `DIO3_TCXO_VOLTAGE` (`true` is meshtasticd's 1.8 V),
+and `rfswitch_table` when its rows use the LR2021 modes (`MODE_STBY`,
+`MODE_RX`, `MODE_TX`, `MODE_RX_HF`, `MODE_TX_HF`). A reset and busy on
+different chips become `reset_chip=` and `busy_chip=`. `IRQ`, `RXen`, `TXen`,
+`Enable_Pins`, `*_MAX_POWER` and other keys are noted on stderr and ignored.
+
+It refuses, with a message on stderr and exit status 2, a module other than
+`lr2021`, a `CS` whose line is not the spidev's chip-select number (the
+backend drives only the spidev's chip select; omit `CS` when the HAT uses
+CE0), and an unknown `DIO3_TCXO_VOLTAGE`. An `rfswitch_table` that mixes in
+unsupported modes is ignored with a note and `rfsw` is left unset.
+
+`linux/run.sh` takes the same file; `YAML=` replaces the `BOARD=` device
+string:
+
+```bash
+YAML=/etc/meshtasticd/config.yaml linux/run.sh dry-run
+```
+
+```bash
+YAML=/etc/meshtasticd/config.yaml linux/run.sh serve
+```
+
 ## rtl_tcp clients
 
 [`lr2021_tcp`](rtl-tcp.md) serves the board to rtl_tcp clients (SDR++, SDR#,

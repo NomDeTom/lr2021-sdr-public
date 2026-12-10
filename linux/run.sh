@@ -13,6 +13,7 @@ case "$BOARD" in
     *) echo "unknown BOARD: $BOARD (lyra or pi)" >&2; exit 2 ;;
 esac
 DEVICE=${DEVICE:-$BOARD_DEVICE}
+YAML=${YAML:-}
 ACTION=serve
 FREQ=${FREQ:-910525000}
 BW=${BW:-62.5}
@@ -29,11 +30,15 @@ for arg in "$@"; do
         --decode) DECODE=--decode ;;
         -h|--help)
             echo "usage: $0 [serve|capture|check|dry-run] [--cs12] [--decode]"
-            echo "env: PORT ADDR BOARD DEVICE FREQ BW ROUTE RATE SECONDS_RUN OUT BIN"
+            echo "env: PORT ADDR BOARD DEVICE YAML FREQ BW ROUTE RATE SECONDS_RUN OUT BIN"
             exit 0 ;;
         *) echo "unknown argument: $arg" >&2; exit 2 ;;
     esac
 done
+
+if [ -n "$YAML" ]; then
+    DEVICE=$(python3 "$ROOT/tools/meshtastic_yaml_to_device.py" "$YAML") || exit 2
+fi
 
 print_map() {
     case "$BOARD" in
@@ -91,6 +96,7 @@ case "$ACTION" in
         ;;
     dry-run)
         print_map
+        echo "device: $DEVICE"
         echo "command: $BIN -d $DEVICE -a $ADDR -p $PORT"
         ;;
     serve)

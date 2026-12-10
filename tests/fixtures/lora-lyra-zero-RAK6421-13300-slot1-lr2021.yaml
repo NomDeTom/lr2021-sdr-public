@@ -1,0 +1,32 @@
+# Copied from meshtastic/firmware bin/config.d/lora-lyra-zero-RAK6421-13300-slot1.yaml;
+# Module changed to lr2021 for the same pin layout.
+Meta:
+  name: RAK6421 + RAK13300 Slot 1
+  support: community
+  compatible:
+    - luckfox-lyra-zero-w
+
+Lora:
+  Module: lr2021
+  IRQ:
+    pin: 5
+    gpiochip: 0
+    line: 5
+  Reset:
+    pin: 57
+    gpiochip: 1
+    line: 25
+  Busy:
+    pin: 12
+    gpiochip: 0
+    line: 12
+  Enable_Pins:
+    - pin: 58
+      gpiochip: 1
+      line: 26
+    - pin: 50
+      gpiochip: 1
+      line: 18
+  DIO3_TCXO_VOLTAGE: true
+  DIO2_AS_RF_SWITCH: true
+  spidev: spidev0.0
