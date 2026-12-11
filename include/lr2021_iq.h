@@ -71,6 +71,10 @@ typedef struct {
     unsigned gain_changes;
     unsigned chip_gain_reads, chip_gain_changes;
     uint8_t chip_gain_min, chip_gain_max, chip_gain_last;
+    /* Gap-tolerant session: number of overflows continued past, and the total
+     * estimated samples (pairs) lost; each is also a jump in first_pair. */
+    uint32_t gaps;
+    uint64_t gap_pairs;
 } lr2021_iq_result;
 
 typedef struct { uint8_t step, manual; uint16_t gain_value, rssi_raw; } lr2021_iq_gain_state;
@@ -142,6 +146,10 @@ typedef struct {
     unsigned level_every;
     unsigned gain_read_every;
     void (*chip_gain)(void *context, const lr2021_iq_gain_state *, uint64_t time_us);
+    /* Opt-in: an RX FIFO overflow records the lost sample count as a first_pair
+     * jump (the host zero-fills) and continues, instead of ending the session.
+     * Underflow and the strict default are unchanged. */
+    bool gap_tolerant;
 } lr2021_iq_session;
 int lr2021_iq_stream_session(const lr2021_iq_hal *, lr2021_iq_session *,
                             lr2021_iq_sink, void *, lr2021_iq_result *);

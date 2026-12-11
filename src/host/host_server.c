@@ -117,6 +117,8 @@ int lrh_server_tune(lrh_server *s, unsigned max_read, unsigned check_bytes)
 { return s ? lr2021_bridge_server_tune(&s->srv,max_read,check_bytes) : -1; }
 int lrh_server_predict(lrh_server *s, unsigned level_every)
 { return s ? lr2021_bridge_server_predict(&s->srv,level_every) : -1; }
+int lrh_server_gap_tolerant(lrh_server *s, bool on)
+{ return lr2021_bridge_server_gap_tolerant(&s->srv,on); }
 int lrh_server_gain_every(lrh_server *s, unsigned gain_every)
 { return s ? lr2021_bridge_server_gain_every(&s->srv,gain_every) : -1; }
 void lrh_server_free(lrh_server *s)

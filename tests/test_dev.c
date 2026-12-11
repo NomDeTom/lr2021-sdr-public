@@ -7,6 +7,14 @@
 #define CHECK(x) do {if(!(x)){fprintf(stderr,"line %d: %s\n",__LINE__,#x);return 1;}}while(0)
 
 typedef struct { uint64_t pairs, next, gaps; uint32_t last; size_t blocks, stop_after; int requests; } counter;
+/* Accepts first_pair jumps (host-style) and counts them. */
+typedef struct { uint64_t pairs, next, gaps; } gapsink_t;
+static bool gapcount(void *c, const uint8_t *p, size_t n, uint64_t first)
+{
+    (void)p; gapsink_t *g=c;
+    if(first!=g->next){ g->gaps++; g->next=first; }
+    g->pairs+=n/4; g->next+=n/4; return true;
+}
 static bool count(void *c, const uint8_t *p, size_t n, uint64_t first)
 {
     counter *k=c;
@@ -70,7 +78,7 @@ int main(void)
 
     /* 250 ksample/s session: continuous counter, live gain change, restore keeps it. */
     lr2021_iq_result r; counter k={0}; k.stop_after=400;
-    lr2021_iq_session s={0,1024,gain,&k,0,0,0,NULL,0,0,0,NULL};
+    lr2021_iq_session s={0,1024,gain,&k,0,0,0,NULL,0,0,0,NULL,false};
     CHECK(!lr2021_iq_stream_session(&dev.hal,&s,count,&k,&r));
     CHECK(r.stopped_by_sink && r.nominal_rate_hz==250000 && r.gain_changes==1 && !k.gaps);
     CHECK(k.pairs==r.validated_bytes/4 && k.pairs>=399*256 && s.start_us && s.start_us==r.start_us);
@@ -81,7 +89,7 @@ int main(void)
      * caller's buffer; still continuous, with fewer polls per byte. */
     static uint8_t stage[4096+1020];
     memset(&k,0,sizeof(k));
-    s=(lr2021_iq_session){50,1024,NULL,NULL,0,1020,4096,stage,sizeof(stage),0,0,NULL};
+    s=(lr2021_iq_session){50,1024,NULL,NULL,0,1020,4096,stage,sizeof(stage),0,0,NULL,false};
     CHECK(!lr2021_iq_stream_session(&dev.hal,&s,count,&k,&r) && !k.gaps && k.pairs>10000);
     CHECK(k.blocks<=k.pairs*4/4096+1 && r.validated_bytes==k.pairs*4);
     /* Level prediction: a level read on every third pass only, still continuous. */
@@ -102,17 +110,27 @@ int main(void)
 
     /* Bounded session and an injected overflow. */
     rx.bandwidth_hz=31250; CHECK(!lr2021_iq_dev_configure(&dev,&rx));
-    memset(&k,0,sizeof(k)); s=(lr2021_iq_session){50,1024,NULL,NULL,0,0,0,NULL,0,0,0,NULL};
+    memset(&k,0,sizeof(k)); s=(lr2021_iq_session){50,1024,NULL,NULL,0,0,0,NULL,0,0,0,NULL,false};
     int e=lr2021_iq_stream_session(&dev.hal,&s,count,&k,&r);
     if(e)fprintf(stderr,"e=%d cap=%d rec=%d flags=%x bytes=%zu lvl=%u\n",e,r.capture_error,r.recovery_error,r.fifo_flags,r.bytes,r.max_fifo_level);
     CHECK(!e);
     CHECK(!r.stopped_by_sink && !k.gaps && r.nominal_rate_hz==125000);
     CHECK(k.pairs>5000 && k.pairs<7000);
     memset(&k,0,sizeof(k)); sim.overflow_after=sim.rx_pairs+20000;
-    s=(lr2021_iq_session){0,1024,NULL,NULL,0,0,0,NULL,0,0,0,NULL};
+    s=(lr2021_iq_session){0,1024,NULL,NULL,0,0,0,NULL,0,0,0,NULL,false};
     CHECK(lr2021_iq_stream_session(&dev.hal,&s,count,&k,&r)==LR2021_IQ_DATA);
     CHECK((r.fifo_flags&0x10) && !k.gaps && r.validated_bytes/4==k.pairs && dev.profile.configured);
     sim.overflow_after=0;
+    /* Gap-tolerant: the same injected overflow continues, one first_pair jump. */
+    { gapsink_t g={0}; memset(&k,0,sizeof(k));
+      s=(lr2021_iq_session){400,1024,NULL,NULL,0,0,0,NULL,0,0,0,NULL,false}; s.gap_tolerant=true;
+      sim.overflow_after=sim.rx_pairs+20000;
+      int ge=lr2021_iq_stream_session(&dev.hal,&s,gapcount,&g,&r);
+      /* The forced overflow flag carries no real lost samples, so gap_pairs is
+       * 0 here; a real overflow advances first_pair (covered in hardware use). */
+      CHECK(!ge && r.gaps>=1 && g.pairs>0);
+      sim.overflow_after=0;
+    }
     CHECK(lr2021_iq_stream_session(&dev.hal,NULL,count,&k,&r)==LR2021_IQ_ARGUMENT);
     s.fifo_capacity=512; CHECK(lr2021_iq_stream_session(&dev.hal,&s,count,&k,&r)==LR2021_IQ_ARGUMENT);
 
@@ -121,7 +139,7 @@ int main(void)
     lr2021_iq_rx raw={433920000,0,8,0,2,LR2021_IQ_ROUTE_SOURCE0,17,576000};
     CHECK(lr2021_iq_rx_rate(&raw)==576000 && lr2021_iq_rx_pair_bytes(&raw)==2);
     CHECK(!lr2021_iq_dev_configure(&dev,&raw) && sim.packet_type==2 && dev.profile.route==1);
-    memset(&k,0,sizeof(k)); s=(lr2021_iq_session){50,1024,NULL,NULL,0,0,0,NULL,0,0,0,NULL};
+    memset(&k,0,sizeof(k)); s=(lr2021_iq_session){50,1024,NULL,NULL,0,0,0,NULL,0,0,0,NULL,false};
     uint64_t raw_pairs=0;
     CHECK(!lr2021_iq_stream_session(&dev.hal,&s,iq8_count,&raw_pairs,&r));
     CHECK(r.nominal_rate_hz==576000 && raw_pairs==r.validated_bytes/2 && raw_pairs>25000 && raw_pairs<31000);
@@ -136,6 +154,9 @@ int main(void)
     CHECK(lr2021_iq_input_rate(33)==800000 && lr2021_iq_input_rate(28)==125000);
     CHECK(lr2021_iq_input_rate(17)==1333333 && lr2021_iq_input_rate(0)==8000000);
     CHECK(lr2021_iq_input_rate(226)==288889 && lr2021_iq_input_rate(64)==7428571);
+    /* Upstream source1 presets: 0x1A 500k, 0x12 666667, 0x21 800k, 0x19 1M. */
+    CHECK(lr2021_iq_input_rate(0x1A)==500000 && lr2021_iq_input_rate(0x12)==666667);
+    CHECK(lr2021_iq_input_rate(0x21)==800000 && lr2021_iq_input_rate(0x19)==1000000);
     raw.route=LR2021_IQ_ROUTE_SOURCE1; raw.input_code=28; raw.rate_hz=0;
     CHECK(lr2021_iq_rx_rate(&raw)==125000 && !lr2021_iq_dev_configure(&dev,&raw));
     raw_pairs=0;
@@ -219,7 +240,7 @@ int main(void)
     CHECK(lr2021_iq_transmit(&dev.hal,NULL,&t,&tr)==LR2021_IQ_ARGUMENT && !tr.recovery_error);
 
     /* RX after TX resumes the saved profile. */
-    memset(&k,0,sizeof(k)); s=(lr2021_iq_session){20,1024,NULL,NULL,0,0,0,NULL,0,0,0,NULL};
+    memset(&k,0,sizeof(k)); s=(lr2021_iq_session){20,1024,NULL,NULL,0,0,0,NULL,0,0,0,NULL,false};
     CHECK(!lr2021_iq_stream_session(&dev.hal,&s,count,&k,&r) && !k.gaps && k.pairs>2000);
 
     /* Reference correction: a crystal 37.2 ppm slow is programmed 33873 Hz high

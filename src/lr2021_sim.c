@@ -83,7 +83,7 @@ static void produce(lr2021_sim *s, uint64_t pair)
         i=(int16_t)(a*cos(s->phase))+noise(s); q=(int16_t)(a*sin(s->phase))+noise(s);
     }
     unsigned cap=rx_capacity(s), size=raw_route(s)?2:4;
-    if(s->overflow_after && pair>=s->overflow_after)s->rx_flags|=0x10;
+    if(s->overflow_after && pair>=s->overflow_after){s->rx_flags|=0x10; s->overflow_after=0;}
     if(s->rx_level+size>cap || (s->rx_flags&0x10)) { s->rx_flags|=0x10; return; }
     uint8_t *p=s->rx_fifo+s->rx_level;
     if(size==2) {

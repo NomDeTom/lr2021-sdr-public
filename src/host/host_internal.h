@@ -80,6 +80,7 @@ void lrh_server_free(lrh_server *);
 int lrh_server_tune(lrh_server *, unsigned max_read, unsigned check_bytes);
 int lrh_server_predict(lrh_server *, unsigned level_every);
 int lrh_server_gain_every(lrh_server *, unsigned gain_every);
+int lrh_server_gap_tolerant(lrh_server *, bool on);
 
 /* Linux spidev + libgpiod bus; NULL context on other systems. */
 void *lrh_spidev_open(lr2021_iq_bus *, const lr2021_host_args *, char *err, size_t n);

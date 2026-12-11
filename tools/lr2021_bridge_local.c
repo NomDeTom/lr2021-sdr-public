@@ -67,11 +67,12 @@ int main(int argc, char **argv)
 {
     const char *device="lyra=1", *address="127.0.0.1", *serial_path=NULL;
     unsigned port=51021, max_read=1020, check_bytes=4096, predict=0, gain_every=64;
-    int once=0;
+    int once=0, gap_tolerant=0;
     for(int i=1;i<argc;i++) {
         const char *o=argv[i], *v=i+1<argc?argv[i+1]:NULL;
         if(!strcmp(o,"-h") || !strcmp(o,"--help")){ usage(argv[0]); return 0; }
         if(!strcmp(o,"--once")){ once=1; continue; }
+        if(!strcmp(o,"--gap-tolerant")){ gap_tolerant=1; continue; }
         if(!v){ fprintf(stderr,"%s needs a value\n",o); return 2; }
         if(!strcmp(o,"-d") || !strcmp(o,"--device")){ device=v; i++; }
         else if(!strcmp(o,"-a") || !strcmp(o,"--address")){ address=v; i++; }
@@ -122,6 +123,7 @@ int main(int argc, char **argv)
         lrh_server_tune(s,max_read,check_bytes);
         lrh_server_predict(s,predict);
         lrh_server_gain_every(s,gain_every);
+        if(gap_tolerant)lrh_server_gap_tolerant(s,true);
         lrh_server_wait(s); lrh_server_free(s);
         lrh_close(g_client); g_client=LRH_NO_FD;
         if(spi_ctx)lrh_spidev_close(spi_ctx);
@@ -139,6 +141,7 @@ int main(int argc, char **argv)
             lrh_server_tune(s,max_read,check_bytes);
             lrh_server_predict(s,predict);
             lrh_server_gain_every(s,gain_every);
+            if(gap_tolerant)lrh_server_gap_tolerant(s,true);
             lrh_server_wait(s); lrh_server_free(s);
         }
         lrh_close(g_client); g_client=LRH_NO_FD;

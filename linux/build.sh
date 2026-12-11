@@ -59,7 +59,7 @@ fi
 # shellcheck disable=SC2086
 "$CMAKE" -S "$ROOT" -B "$BUILD" $CMAKE_ARGS
 # Skip the ESP-IDF-only board_storage test target on a Linux host.
-"$CMAKE" --build "$BUILD" --parallel --target lr2021_bridge_local lr2021_tcp test_lyra test_host test_bridge lr2021_bridge_sim test_rtl_tcp
+"$CMAKE" --build "$BUILD" --parallel --target lr2021_bridge_local lr2021_tcp lr2021_spi_capture lr2021_capture_session test_lyra test_host test_bridge lr2021_bridge_sim test_rtl_tcp
 if [ "$TEST" = 1 ]; then
     CTEST=${CTEST:-$(dirname "$CMAKE")/ctest}
     if [ ! -x "$CTEST" ]; then CTEST=ctest; fi
@@ -67,3 +67,5 @@ if [ "$TEST" = 1 ]; then
 fi
 echo "built: $BUILD/lr2021_bridge_local"
 echo "       $BUILD/lr2021_tcp"
+echo "       $BUILD/lr2021_spi_capture"
+echo "       $BUILD/lr2021_capture_session"

@@ -184,7 +184,7 @@ static void rx_start(lr2021_bridge_server *s, uint16_t seq, const uint8_t *p, si
     uint8_t *stage=s->ext_buf?s->ext_buf:s->stream_buf;
     size_t stage_size=s->ext_buf?s->ext_size:sizeof(s->stream_buf);
     lr2021_iq_session session={ms,cap,gain,s,0,s->max_read,s->check_bytes,
-        (s->max_read||s->check_bytes)?stage:NULL,stage_size,s->level_every,s->gain_every,chip_gain};
+        (s->max_read||s->check_bytes)?stage:NULL,stage_size,s->level_every,s->gain_every,chip_gain,s->gap_tolerant};
     stream_ctx c={s,&session};
     lr2021_iq_result r;
     int e=lr2021_iq_stream_session(s->radio.hal,&session,session_sink,&c,&r);
@@ -383,6 +383,12 @@ int lr2021_bridge_server_tune(lr2021_bridge_server *s, unsigned max_read, unsign
     size_t room=s->ext_buf?s->ext_size:sizeof(s->stream_buf);
     if(r%4 || r>1020 || c%4 || c<r || c>16384 || c+r>room || atomic_load(&s->streaming))return -1;
     s->max_read=max_read; s->check_bytes=check_bytes;
+    return 0;
+}
+int lr2021_bridge_server_gap_tolerant(lr2021_bridge_server *s, bool on)
+{
+    if(atomic_load(&s->streaming))return -1;
+    s->gap_tolerant=on;
     return 0;
 }
 int lr2021_bridge_server_buffer(lr2021_bridge_server *s, uint8_t *buf, size_t size)

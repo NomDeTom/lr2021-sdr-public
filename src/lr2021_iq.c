@@ -180,6 +180,7 @@ static int stream(const lr2021_iq_hal *h, unsigned duration,
     uint64_t start=h->now_us(c);
     uint64_t previous_poll=start;
     size_t pending_bytes=0;
+    uint64_t accounted_lost=0;
     /* Level prediction state: the last FIFO level read, when, and bytes read since. */
     const uint64_t rate_bytes=(uint64_t)(raw?p.route_rate_hz:4*p.bandwidth_hz)*pair_bytes;
     uint64_t sample_us=0; size_t sample_level=0, drained=0; unsigned pass=0;
@@ -227,8 +228,28 @@ static int stream(const lr2021_iq_hal *h, unsigned duration,
             unsigned level=((unsigned)level_bytes[0]<<8)|level_bytes[1];
             if(level_every>1){ sample_us=h->now_us(c); sample_level=level; drained=0; }
             if(level>r->max_fifo_level)r->max_fifo_level=level;
-            if(!e && level>=capacity)e=LR2021_IQ_DATA;
-            remaining=level&~3u;
+            if(!e && level>=capacity) {
+                if(checked && session && session->gap_tolerant) {
+                    if(pending_bytes) {
+                        bool more=sink(context,pending,pending_bytes,r->validated_bytes/pair_bytes);
+                        if(more)r->validated_bytes+=pending_bytes;
+                        pending_bytes=0;
+                        if(!more){r->stopped_by_sink=true;break;}
+                    }
+                    uint64_t expected=(h->now_us(c)-start)*rate_bytes/1000000;
+                    uint64_t have=r->bytes+pending_bytes+level+accounted_lost;
+                    uint64_t lost=expected>have?expected-have:0;
+                    lost-=lost%pair_bytes;
+                    accounted_lost+=lost;
+                    r->validated_bytes+=lost;
+                    r->gaps++;
+                    r->gap_pairs+=lost/pair_bytes;
+                    pending_bytes=0;
+                    h->clear_fifo(c);
+                    uint8_t clr[2]={0x3F,0}; h->write(c,0x0114,clr,2);
+                    remaining=0;
+                } else e=LR2021_IQ_DATA;
+            } else remaining=level&~3u;
         }
         while(!e && remaining) {
             size_t n=remaining>chunk?chunk:remaining;
@@ -243,7 +264,28 @@ static int stream(const lr2021_iq_hal *h, unsigned duration,
                     if(pending_bytes>=check) {
                         uint8_t flags[2]={0}; e=h->read(c,0x011B,flags,2);
                         r->fifo_flags|=flags[0];
-                        if(!e && (flags[0]&0x30))e=LR2021_IQ_DATA;
+                        if(!e && (flags[0]&0x20))e=LR2021_IQ_DATA;
+                        else if(!e && (flags[0]&0x10)) {
+                            if(checked && session && session->gap_tolerant) {
+                                if(pending_bytes) {
+                                    bool more=sink(context,pending,pending_bytes,r->validated_bytes/pair_bytes);
+                                    if(more)r->validated_bytes+=pending_bytes;
+                                    pending_bytes=0;
+                                    if(!more){r->stopped_by_sink=true;break;}
+                                }
+                                uint64_t expected=(h->now_us(c)-start)*rate_bytes/1000000;
+                                uint64_t have=r->bytes+pending_bytes+accounted_lost;
+                                uint64_t lost=expected>have?expected-have:0;
+                                lost-=lost%pair_bytes;
+                                accounted_lost+=lost;
+                                r->validated_bytes+=lost;
+                                r->gaps++;
+                                r->gap_pairs+=lost/pair_bytes;
+                                pending_bytes=0;
+                                h->clear_fifo(c);
+                                uint8_t clr[2]={0x3F,0}; h->write(c,0x0114,clr,2);
+                            } else e=LR2021_IQ_DATA;
+                        }
                         if(!e) {
                             bool more=sink(context,pending,pending_bytes,r->validated_bytes/pair_bytes);
                             if(more)r->validated_bytes+=pending_bytes;
