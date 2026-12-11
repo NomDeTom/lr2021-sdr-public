@@ -46,9 +46,11 @@ int lrh_parse_board(const lr2021_host_args *a, lr2021_iq_board *b)
 typedef struct {
     int spi; uint32_t hz, fast_hz;
 #ifdef LR2021_GPIOD_V2
-    struct gpiod_chip *chip; struct gpiod_line_request *req;
+    struct gpiod_chip *reset_chip, *busy_chip;
+    struct gpiod_line_request *reset_req, *busy_req;
 #else
-    struct gpiod_chip *chip; struct gpiod_line *reset, *busy;
+    struct gpiod_chip *reset_chip, *busy_chip;
+    struct gpiod_line *reset, *busy;
 #endif
     unsigned reset_line, busy_line;
 } spidev;
@@ -66,13 +68,13 @@ static int transfer(void *c, uint8_t *b, size_t n)
 static int busy(void *c)
 {
     spidev *d=c;
-    int v=gpiod_line_request_get_value(d->req,d->busy_line);
+    int v=gpiod_line_request_get_value(d->busy_req,d->busy_line);
     return v<0 ? -1 : v==GPIOD_LINE_VALUE_ACTIVE;
 }
 static int reset(void *c, bool on)
 {
     spidev *d=c;
-    return gpiod_line_request_set_value(d->req,d->reset_line,
+    return gpiod_line_request_set_value(d->reset_req,d->reset_line,
         on?GPIOD_LINE_VALUE_INACTIVE:GPIOD_LINE_VALUE_ACTIVE);
 }
 #else
@@ -87,20 +89,46 @@ void lrh_spidev_close(void *c)
     spidev *d=c;
     if(!d)return;
 #ifdef LR2021_GPIOD_V2
-    if(d->req)gpiod_line_request_release(d->req);
+    if(d->reset_req)gpiod_line_request_release(d->reset_req);
+    if(d->busy_req && d->busy_req!=d->reset_req)gpiod_line_request_release(d->busy_req);
 #else
     if(d->reset)gpiod_line_release(d->reset);
     if(d->busy)gpiod_line_release(d->busy);
 #endif
-    if(d->chip)gpiod_chip_close(d->chip);
+    if(d->reset_chip)gpiod_chip_close(d->reset_chip);
+    if(d->busy_chip && d->busy_chip!=d->reset_chip)gpiod_chip_close(d->busy_chip);
     if(d->spi>=0)close(d->spi);
     free(d);
 }
+#ifdef LR2021_GPIOD_V2
+static struct gpiod_line_request *request_one(struct gpiod_chip *chip, unsigned line,
+    bool output)
+{
+    struct gpiod_line_settings *settings=gpiod_line_settings_new();
+    struct gpiod_line_config *lc=gpiod_line_config_new();
+    struct gpiod_request_config *rc=gpiod_request_config_new();
+    struct gpiod_line_request *req=NULL;
+    if(!chip || !settings || !lc || !rc)goto out;
+    gpiod_line_settings_set_direction(settings,
+        output?GPIOD_LINE_DIRECTION_OUTPUT:GPIOD_LINE_DIRECTION_INPUT);
+    if(output)gpiod_line_settings_set_output_value(settings,GPIOD_LINE_VALUE_ACTIVE);
+    gpiod_request_config_set_consumer(rc,"lr2021-sdr");
+    if(gpiod_line_config_add_line_settings(lc,&line,1,settings))goto out;
+    req=gpiod_chip_request_lines(chip,rc,lc);
+out:
+    if(settings)gpiod_line_settings_free(settings);
+    if(lc)gpiod_line_config_free(lc);
+    if(rc)gpiod_request_config_free(rc);
+    return req;
+}
+#endif
 void *lrh_spidev_open(lr2021_iq_bus *bus, const lr2021_host_args *a, char *err, size_t n)
 {
-    if(a->reset_line<0 || a->busy_line<0 || !a->gpiochip[0]) {
+    const char *rchip=lrh_reset_chip(a), *bchip=lrh_busy_chip(a);
+    if(a->reset_line<0 || a->busy_line<0 || !rchip[0] || !bchip[0]) {
         snprintf(err,n,"local backend needs gpiochip, reset and busy"); return NULL;
     }
+    bool same=!strcmp(rchip,bchip);
     spidev *d=calloc(1,sizeof(*d));
     if(!d)return NULL;
     d->spi=open(a->spidev,O_RDWR);
@@ -110,39 +138,51 @@ void *lrh_spidev_open(lr2021_iq_bus *bus, const lr2021_host_args *a, char *err, 
        ioctl(d->spi,SPI_IOC_WR_MAX_SPEED_HZ,&d->hz)<0) {
         snprintf(err,n,"%s: %s",a->spidev,strerror(errno)); lrh_spidev_close(d); return NULL;
     }
-    char path[160];
-    snprintf(path,sizeof(path),"%s%s",strncmp(a->gpiochip,"/dev/",5)?"/dev/":"",a->gpiochip);
+    char rpath[160], bpath[160];
+    snprintf(rpath,sizeof(rpath),"%s%s",strncmp(rchip,"/dev/",5)?"/dev/":"",rchip);
+    snprintf(bpath,sizeof(bpath),"%s%s",strncmp(bchip,"/dev/",5)?"/dev/":"",bchip);
 #ifdef LR2021_GPIOD_V2
-    struct gpiod_line_settings *out=gpiod_line_settings_new(), *in=gpiod_line_settings_new();
-    struct gpiod_line_config *lc=gpiod_line_config_new();
-    struct gpiod_request_config *rc=gpiod_request_config_new();
-    d->chip=gpiod_chip_open(path);
-    if(d->chip && out && in && lc && rc) {
-        unsigned r=d->reset_line, b=d->busy_line;
-        gpiod_line_settings_set_direction(out,GPIOD_LINE_DIRECTION_OUTPUT);
-        gpiod_line_settings_set_output_value(out,GPIOD_LINE_VALUE_ACTIVE);
-        gpiod_line_settings_set_direction(in,GPIOD_LINE_DIRECTION_INPUT);
-        gpiod_request_config_set_consumer(rc,"lr2021-sdr");
-        if(!gpiod_line_config_add_line_settings(lc,&r,1,out) && !gpiod_line_config_add_line_settings(lc,&b,1,in))
-            d->req=gpiod_chip_request_lines(d->chip,rc,lc);
+    d->reset_chip=gpiod_chip_open(rpath);
+    if(same) {
+        struct gpiod_line_settings *out=gpiod_line_settings_new(), *in=gpiod_line_settings_new();
+        struct gpiod_line_config *lc=gpiod_line_config_new();
+        struct gpiod_request_config *rc=gpiod_request_config_new();
+        d->busy_chip=d->reset_chip;
+        if(d->reset_chip && out && in && lc && rc) {
+            unsigned r=d->reset_line, b=d->busy_line;
+            gpiod_line_settings_set_direction(out,GPIOD_LINE_DIRECTION_OUTPUT);
+            gpiod_line_settings_set_output_value(out,GPIOD_LINE_VALUE_ACTIVE);
+            gpiod_line_settings_set_direction(in,GPIOD_LINE_DIRECTION_INPUT);
+            gpiod_request_config_set_consumer(rc,"lr2021-sdr");
+            if(!gpiod_line_config_add_line_settings(lc,&r,1,out) && !gpiod_line_config_add_line_settings(lc,&b,1,in))
+                d->reset_req=gpiod_chip_request_lines(d->reset_chip,rc,lc);
+        }
+        if(out)gpiod_line_settings_free(out);
+        if(in)gpiod_line_settings_free(in);
+        if(lc)gpiod_line_config_free(lc);
+        if(rc)gpiod_request_config_free(rc);
+        d->busy_req=d->reset_req;
+    } else {
+        d->busy_chip=gpiod_chip_open(bpath);
+        if(d->reset_chip)d->reset_req=request_one(d->reset_chip,d->reset_line,true);
+        if(d->busy_chip)d->busy_req=request_one(d->busy_chip,d->busy_line,false);
     }
-    if(out)gpiod_line_settings_free(out);
-    if(in)gpiod_line_settings_free(in);
-    if(lc)gpiod_line_config_free(lc);
-    if(rc)gpiod_request_config_free(rc);
-    if(!d->req) {
+    if(!d->reset_req || !d->busy_req) {
 #else
-    d->chip=gpiod_chip_open(path);
-    if(d->chip) {
-        d->reset=gpiod_chip_get_line(d->chip,d->reset_line);
-        d->busy=gpiod_chip_get_line(d->chip,d->busy_line);
-    }
+    d->reset_chip=gpiod_chip_open(rpath);
+    d->busy_chip=same?d->reset_chip:gpiod_chip_open(bpath);
+    if(d->reset_chip) d->reset=gpiod_chip_get_line(d->reset_chip,d->reset_line);
+    if(d->busy_chip) d->busy=gpiod_chip_get_line(d->busy_chip,d->busy_line);
     if(!d->reset || !d->busy || gpiod_line_request_output(d->reset,"lr2021-sdr",1) ||
        gpiod_line_request_input(d->busy,"lr2021-sdr")) {
         if(d->reset && !gpiod_line_is_requested(d->reset))d->reset=NULL;
         if(d->busy && !gpiod_line_is_requested(d->busy))d->busy=NULL;
 #endif
-        snprintf(err,n,"%s lines %d/%d: %s",path,a->reset_line,a->busy_line,strerror(errno));
+        if(same)
+            snprintf(err,n,"%s lines %d/%d: %s",rpath,a->reset_line,a->busy_line,strerror(errno));
+        else
+            snprintf(err,n,"%s line %d / %s line %d: %s",rpath,a->reset_line,
+                     bpath,a->busy_line,strerror(errno));
         lrh_spidev_close(d); return NULL;
     }
     *bus=(lr2021_iq_bus){.context=d,.transfer=transfer,.busy=busy,.reset=reset,.now_us=now,.sleep_us=sleep_us};

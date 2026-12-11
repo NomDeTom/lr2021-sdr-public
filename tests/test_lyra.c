@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* The lyra preset must match the documented SPI0/GPIO map and allow overrides. */
 #include "lr2021_host.h"
+#include "../src/host/host_internal.h"
 #include "lyra_pins.h"
 #include <stdio.h>
 #include <string.h>
@@ -20,6 +21,8 @@ int main(void)
     if(strcmp(a.gpiochip, LYRA_GPIOCHIP)) return fail("gpiochip");
     if(a.reset_line != LYRA_RESET_LINE) return fail("reset line");
     if(a.busy_line != LYRA_BUSY_LINE) return fail("busy line");
+    if(strcmp(lrh_reset_chip(&a), LYRA_GPIOCHIP)) return fail("reset chip default");
+    if(strcmp(lrh_busy_chip(&a), LYRA_GPIOCHIP)) return fail("busy chip default");
     if(a.spi_hz != LYRA_SPI_HZ) return fail("spi_hz");
     if(strcmp(a.tcxo, "off")) return fail("tcxo");
     if(a.rfsw[0]) return fail("rfsw not empty");

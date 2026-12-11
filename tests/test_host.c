@@ -126,6 +126,11 @@ int main(void)
     char err[200];
     lr2021_host_args a;
     lr2021_host_args_init(&a);
+    CHECK(lr2021_host_args_set(&a,"gpiochip","gpiochip0")==0);
+    CHECK(!strcmp(lrh_reset_chip(&a),"gpiochip0") && !strcmp(lrh_busy_chip(&a),"gpiochip0"));
+    CHECK(lr2021_host_args_set(&a,"reset_chip","gpiochip1")==0 && !strcmp(lrh_reset_chip(&a),"gpiochip1"));
+    CHECK(lr2021_host_args_set(&a,"busy_chip","gpiochip2")==0 && !strcmp(lrh_busy_chip(&a),"gpiochip2"));
+    lr2021_host_args_init(&a);
     CHECK(lr2021_host_args_set(&a,"sim","counter")==0 && lr2021_host_args_set(&a,"nope","1")==1);
     CHECK(lr2021_host_args_set(&a,"port","70000")==-1 && lr2021_host_args_set(&a,"rfsw","8:2")==0);
     lr2021_iq_board b;

@@ -85,6 +85,9 @@ int lrh_server_gap_tolerant(lrh_server *, bool on);
 /* Linux spidev + libgpiod bus; NULL context on other systems. */
 void *lrh_spidev_open(lr2021_iq_bus *, const lr2021_host_args *, char *err, size_t n);
 void lrh_spidev_close(void *);
+/* The GPIO chip for each line: the per-line key when set, else gpiochip. */
+const char *lrh_reset_chip(const lr2021_host_args *);
+const char *lrh_busy_chip(const lr2021_host_args *);
 int lrh_parse_board(const lr2021_host_args *, lr2021_iq_board *);
 /* Luckfox Lyra Zero W local-backend defaults (spidev0.0, gpiochip0 14/17). */
 void lrh_lyra_defaults(lr2021_host_args *);

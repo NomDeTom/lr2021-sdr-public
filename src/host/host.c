@@ -59,6 +59,10 @@ static int number(const char *v, unsigned long max, unsigned long *out)
 }
 static int copy(char *dst, size_t n, const char *v)
 { if(strlen(v)>=n)return -1; strcpy(dst,v); return 0; }
+const char *lrh_reset_chip(const lr2021_host_args *a)
+{ return a->reset_chip[0]?a->reset_chip:a->gpiochip; }
+const char *lrh_busy_chip(const lr2021_host_args *a)
+{ return a->busy_chip[0]?a->busy_chip:a->gpiochip; }
 int lr2021_host_args_set(lr2021_host_args *a, const char *k, const char *v)
 {
     unsigned long n;
@@ -70,6 +74,8 @@ int lr2021_host_args_set(lr2021_host_args *a, const char *k, const char *v)
     }
     if(!strcmp(k,"spidev"))return copy(a->spidev,sizeof(a->spidev),v);
     if(!strcmp(k,"gpiochip"))return copy(a->gpiochip,sizeof(a->gpiochip),v);
+    if(!strcmp(k,"reset_chip"))return copy(a->reset_chip,sizeof(a->reset_chip),v);
+    if(!strcmp(k,"busy_chip"))return copy(a->busy_chip,sizeof(a->busy_chip),v);
     if(!strcmp(k,"tcxo"))return copy(a->tcxo,sizeof(a->tcxo),v);
     if(!strcmp(k,"rfsw"))return copy(a->rfsw,sizeof(a->rfsw),v);
     if(!strcmp(k,"ppm"))return lr2021_iq_parse_ppm(v,&a->freq_ppb)?-1:0;

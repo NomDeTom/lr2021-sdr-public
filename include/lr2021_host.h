@@ -27,7 +27,9 @@ typedef struct {
     /* local backend (Linux) */
     char spidev[128];           /* spidev=/dev/spidev0.0 */
     char gpiochip[128];         /* gpiochip=gpiochip0 or /dev/gpiochip0 */
-    int reset_line, busy_line;  /* line offsets on gpiochip */
+    char reset_chip[128];       /* reset_chip=; empty: use gpiochip */
+    char busy_chip[128];        /* busy_chip=; empty: use gpiochip */
+    int reset_line, busy_line;  /* line offsets on their chips */
     unsigned spi_hz;            /* default 16000000 */
     unsigned spi_hz_fast;       /* >0: speed for transfers over 32 bytes */
     char tcxo[8];               /* off, 1.6 .. 3.3 */
@@ -51,7 +53,8 @@ typedef struct lr2021_host lr2021_host;
 
 void lr2021_host_args_init(lr2021_host_args *);
 /* key=value setter shared by SoapySDR kwargs and the Rust crate. Keys:
- * serial, baud, boot_ms, host, port, spidev, gpiochip, reset, busy, spi_hz,
+ * serial, baud, boot_ms, host, port, spidev, gpiochip, reset, busy,
+ * reset_chip, busy_chip, spi_hz,
  * tcxo, tcxo_ticks, rfsw, ppm, sim (counter|tone), tone, timeout_ms, format
  * (cs16|cs12). Unknown keys
  * return 1 (ignored), bad values -1. */
