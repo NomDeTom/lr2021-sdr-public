@@ -200,6 +200,9 @@ if(UNIX OR MINGW)
       add_test(NAME agc_readback_tools COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_agc_tools.py $<TARGET_FILE:lr2021_bridge_sim>)
       set_tests_properties(agc_readback_tools PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+      add_test(NAME spi_capture_help COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_spi_capture_help.py $<TARGET_FILE:lr2021_spi_capture>)
+      set_tests_properties(spi_capture_help PROPERTIES TIMEOUT 20)
     endif()
   endif()
   option(LR2021_WITH_SOAPY "Build the SoapySDR module when SoapySDR is found" ON)

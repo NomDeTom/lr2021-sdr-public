@@ -406,18 +406,129 @@ static int wav_finalize(const wav_meta *m, uint64_t data)
     fflush(f); fclose(f); free(j); return 0;
 }
 
+#define STR_(x) #x
+#define STR(x) STR_(x)
+#define DEF_BW 62500
+#define DEF_HZ 16000000
+#define DEF_FAST_HZ 0
+#define DEF_CHUNK 512
+#define DEF_SECONDS 3.0
+#define DEF_RING_MB 16
+#define DEF_FLUSH_MB 0
+#define DEF_TCP_PORT 0
+#define DEF_STALL_US 2000
+#define DEF_MODE 1
+#define DEF_LEVEL_EVERY 8
+#define DEF_FLAG_MS 10
+#define DEF_RESYNC_MS 200
+#define DEF_DRAIN 0
+#define DEF_FIFO_BASE 0x804400
+#define DEF_FIFO_SIZE 0x3E8
+#define DEF_CAPACITY 1024
+#define DEF_ROUTE_RATE 0
+#define DEF_INPUT_CODE 0xFF
+#define DEF_GAIN_STEP 10
+#define DEF_FREQ 869525000
+#define DEF_IRQ_MASK 0x00040020
+#define DEF_IRQ_CLEAR_MS 0
+#define DEF_PACE_US -1
+#define DEF_FIFO_PRIO 0
+#define DEF_CPU -1
+#define DEF_WRITER_CPU -2
+#define DEF_NICE 0
+#define DEF_TRACK_DROPS 0
+#define DEF_GAIN_EVERY 0
+
+static const char usage_text[] =
+"usage: lr2021_spi_capture [options]\n"
+"\n"
+"Capture LR2021 IQ over SPI, save it to a file or stream it over TCP.\n"
+"The defaults are the verified operating point: source2, BW 62.5 kHz,\n"
+"fixed pacing, gain 10, 16 MHz SPI and 512-byte chunks.\n"
+"\n"
+"Radio:\n"
+"  --route NAME         source2, source1, source0 or raw0b (default source2)\n"
+"  --bw HZ              LoRa bandwidth (default " STR(DEF_BW) "); source2 IQ rate is 4x BW\n"
+"  --hz HZ              SPI setup clock (default " STR(DEF_HZ) ")\n"
+"  --fast-hz HZ         large-read SPI clock, 0 = use --hz (default " STR(DEF_FAST_HZ) ")\n"
+"  --freq HZ            centre frequency (default " STR(DEF_FREQ) ")\n"
+"  --path N             RX path, 0 = LF, 1 = HF, 2 = auto (default 2)\n"
+"  --tcxo VALUE         TCXO setting; the board preset is used unless set\n"
+"  --calib              recalibrate for the centre frequency after setup\n"
+"  --route-rate HZ      explicit route rate; source1 derives it from --input-code\n"
+"  --input-code CODE    source1 divider/input code (default " STR(DEF_INPUT_CODE) ")\n"
+"  --code CODE          short alias for --input-code\n"
+"  --fifo-base ADDR     FIFO base written to 0xF30028 (default " STR(DEF_FIFO_BASE) ")\n"
+"  --fifo-size BYTES    FIFO size written to 0xF30030 (default " STR(DEF_FIFO_SIZE) ")\n"
+"  --capacity BYTES     expected FIFO capacity for pacing and overflow (default " STR(DEF_CAPACITY) ");\n"
+"                       the chip FIFO mapping is written only at this default\n"
+"\n"
+"Pacing:\n"
+"  --mode MODE          level, fixed or predict (default fixed)\n"
+"  --chunk BYTES        bytes per read, a multiple of 4 from 4 to 1020 (default " STR(DEF_CHUNK) ")\n"
+"  --level-every N      predict mode: read the level every N passes (default " STR(DEF_LEVEL_EVERY) ")\n"
+"  --pace-us US         fixed mode: override the pace (default " STR(DEF_PACE_US) " = one chunk of production time)\n"
+"  --resync-ms MS       level read and servo interval (default " STR(DEF_RESYNC_MS) ")\n"
+"  --drain PASSES       un-paced full chunks read at startup (default " STR(DEF_DRAIN) ")\n"
+"  --control            enable the level servo\n"
+"  --no-control         disable the level servo (default)\n"
+"\n"
+"Drops and stalls:\n"
+"  --track-drops N      check drop flags every N passes (default " STR(DEF_TRACK_DROPS) " = off)\n"
+"  --drop-log PATH      JSONL drop log (default <save>.drops.jsonl when tracking)\n"
+"  --stall-us US        log a pass longer than US (default " STR(DEF_STALL_US) ")\n"
+"  --flags              read FIFO flags periodically\n"
+"  --no-flags           do not read FIFO flags periodically (default)\n"
+"  --flag-ms MS         minimum interval between flag reads (default " STR(DEF_FLAG_MS) ")\n"
+"  --level-trace        print the FIFO level at each resync\n"
+"\n"
+"Gain and RF:\n"
+"  --gain STEP          RX gain step, 0 = AGC, 1..13 fixed (default " STR(DEF_GAIN_STEP) ")\n"
+"  --gain-every N       read gain and RSSI every N passes (default " STR(DEF_GAIN_EVERY) " = off)\n"
+"  --gain-log PATH      JSONL gain log (default <save>.gain.jsonl when reading)\n"
+"  --rfsw TABLE         DIO RF switch table, e.g. \"5:6:2,6:4,8:6\" (default none)\n"
+"\n"
+"IRQ/DIO:\n"
+"  --dio                shorthand for --dio-state 9 (DIO5 and DIO8 high)\n"
+"  --dio-state BITS     drive DIO5..DIO8 as outputs, bit i sets DIO(5+i) (default off)\n"
+"  --dio-force DIO:LVL  drive one DIO5..DIO11 static high (1) or low (0)\n"
+"  --irq-dio N          configure DIO N as the IRQ pin\n"
+"  --irq-mask MASK      IRQ mask (default " STR(DEF_IRQ_MASK) " = RX_DONE | PREAMBLE_DETECTED)\n"
+"  --irq-clear-ms MS    re-arm the IRQ every MS (default " STR(DEF_IRQ_CLEAR_MS) " = never)\n"
+"\n"
+"Output:\n"
+"  --save PATH          write IQ to PATH; a .wav suffix selects WAV/SigMF, else raw\n"
+"  --seconds S          capture length, 0 = until SIGINT/SIGTERM (default " STR(DEF_SECONDS) ")\n"
+"  --tcp-listen PORT    listen on PORT and stream to one client instead of a file\n"
+"  --ring-mb MB         streaming ring size (default " STR(DEF_RING_MB) ")\n"
+"  --flush-mb MB        sync and drop page cache every MB (default " STR(DEF_FLUSH_MB) " = off)\n"
+"  --odirect            use O_DIRECT for the output file\n"
+"\n"
+"Scheduling:\n"
+"  --cpu N              pin the reader to CPU N (default " STR(DEF_CPU) " = unpinned)\n"
+"  --writer-cpu N       pin the writer thread (default (cpu+1) % ncpu)\n"
+"  --nice N             reader nice value (default " STR(DEF_NICE) ")\n"
+"  --fifo PRIO          run the reader SCHED_FIFO at PRIO (default " STR(DEF_FIFO_PRIO) " = off)\n"
+"  --mlock              mlockall and lock the streaming ring\n"
+"  -h, --help           print this help and exit\n";
+
 int main(int argc, char **argv)
 {
-    unsigned bw = 250000, hz = 22000000, fast = 0, chunk = 1020, ring_mb = 16, flush_mb = 0, tcp_port = 0, stall_us = 2000;
-    double seconds = 3.0; /* <= 0 runs until SIGINT/SIGTERM */
-    unsigned mode = 0; /* 0 level, 1 fixed, 2 predict */
-    unsigned level_every = 8, flag_ms = 10, resync_ms = 200, drain_passes = 0;
-    unsigned fifo_base = 0x804400, fifo_size = 0x3E8, capacity = 1024;
-    unsigned route_rate = 0, input_code = 0xFF, route_id = LR2021_IQ_ROUTE_RAW0B, use_source0 = 0, gain_step = 0, rx_path = LR2021_IQ_PATH_AUTO;
-    unsigned freq = 869525000, dio_state = 0, force_dio = 0, force_level = 0, irq_dio = 0, irq_mask = 0x00040020u, irq_clear_ms = 0; int have_dio_state = 0, have_force = 0, have_irq = 0, calib_after = 0;
+    for (int i = 1; i < argc; i++)
+        if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) {
+            fputs(usage_text, stdout);
+            return 0;
+        }
+    unsigned bw = DEF_BW, hz = DEF_HZ, fast = DEF_FAST_HZ, chunk = DEF_CHUNK, ring_mb = DEF_RING_MB, flush_mb = DEF_FLUSH_MB, tcp_port = DEF_TCP_PORT, stall_us = DEF_STALL_US;
+    double seconds = DEF_SECONDS; /* <= 0 runs until SIGINT/SIGTERM */
+    unsigned mode = DEF_MODE; /* 0 level, 1 fixed, 2 predict; fixed is the verified default */
+    unsigned level_every = DEF_LEVEL_EVERY, flag_ms = DEF_FLAG_MS, resync_ms = DEF_RESYNC_MS, drain_passes = DEF_DRAIN;
+    unsigned fifo_base = DEF_FIFO_BASE, fifo_size = DEF_FIFO_SIZE, capacity = DEF_CAPACITY;
+    unsigned route_rate = DEF_ROUTE_RATE, input_code = DEF_INPUT_CODE, route_id = LR2021_IQ_ROUTE_SOURCE2, use_source0 = 0, gain_step = DEF_GAIN_STEP, rx_path = LR2021_IQ_PATH_AUTO;
+    unsigned freq = DEF_FREQ, dio_state = 0, force_dio = 0, force_level = 0, irq_dio = 0, irq_mask = DEF_IRQ_MASK, irq_clear_ms = DEF_IRQ_CLEAR_MS; int have_dio_state = 0, have_force = 0, have_irq = 0, calib_after = 0;
     const char *rfsw_opt = NULL, *tcxo_opt = NULL, *drop_log = NULL, *gain_log = NULL;
-    unsigned track_drops = 0, gain_every = 0;
-    int pace_us = -1, fifo_prio = 0, cpu = -1, writer_cpu = -2, do_mlock = 0, save = 0, odirect = 0, nicev = 0, no_flags = 0, level_trace = 0, no_control = 0;
+    unsigned track_drops = DEF_TRACK_DROPS, gain_every = DEF_GAIN_EVERY;
+    int pace_us = DEF_PACE_US, fifo_prio = DEF_FIFO_PRIO, cpu = DEF_CPU, writer_cpu = DEF_WRITER_CPU, do_mlock = 0, save = 0, odirect = 0, nicev = DEF_NICE, no_flags = 1, level_trace = 0, no_control = 1;
     const char *out = NULL;
     int wav = 0; const char *route_name = "source2";
     wav_drop wdrops[512]; size_t nwdrops = 0;
@@ -472,12 +583,14 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--mlock")) do_mlock = 1;
         else if (!strcmp(a, "--nice") && i + 1 < argc) nicev = atoi(argv[++i]);
         else if (!strcmp(a, "--no-flags")) no_flags = 1;
+        else if (!strcmp(a, "--flags")) no_flags = 0;
         else if (!strcmp(a, "--track-drops") && i + 1 < argc) track_drops = strtoul(argv[++i], 0, 0);
         else if (!strcmp(a, "--drop-log") && i + 1 < argc) drop_log = argv[++i];
         else if (!strcmp(a, "--gain-every") && i + 1 < argc) gain_every = strtoul(argv[++i], 0, 0);
         else if (!strcmp(a, "--gain-log") && i + 1 < argc) gain_log = argv[++i];
         else if (!strcmp(a, "--level-trace")) level_trace = 1;
         else if (!strcmp(a, "--no-control")) no_control = 1;
+        else if (!strcmp(a, "--control")) no_control = 0;
         else if (!strcmp(a, "--dio")) { have_dio_state = 1; dio_state = 9; }
         else if (!strcmp(a, "--dio-state") && i + 1 < argc) { have_dio_state = 1; dio_state = strtoul(argv[++i], 0, 0) & 15; }
         else if (!strcmp(a, "--dio-force") && i + 1 < argc) { if (sscanf(argv[++i], "%u:%u", &force_dio, &force_level) == 2) have_force = 1; }

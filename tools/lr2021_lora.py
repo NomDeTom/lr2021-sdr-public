@@ -284,7 +284,7 @@ def parser(cmd):
     p.add_argument('--freq', type=int, default=910525000)
     p.add_argument('--bandwidth', type=float, default=62.5, help='LoRa bandwidth in kHz (source 2 route)')
     p.add_argument('--sf', type=int, default=7)
-    p.add_argument('--gain', type=int, default=0, help='0 = chip AGC, 1..13 forced')
+    p.add_argument('--gain', type=int, default=10, help='0 = chip AGC, 1..13 forced; 10 is the verified setting')
     p.add_argument('--boost', type=int, default=0)
     p.add_argument('--path', type=int, default=2)
     p.add_argument('--route', choices=sorted(ROUTES), default='source2')
