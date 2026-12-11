@@ -66,7 +66,8 @@ def _whitening(n):
     return out
 
 
-def decode(x, fs, sf=7, bw=62500.0, *, preamble_start_s=None, return_phy=False):
+def decode(x, fs, sf=7, bw=62500.0, *, preamble_start_s=None, return_phy=False, sync_word=0x12, cfo_track=False):
+    """sync_word: LoRa network id byte. 0x12 MeshCore, 0x2B Meshtastic."""
     N = 1 << sf
     fr = Fraction(bw / fs).limit_denominator(64)
     x4 = resample_poly(np.asarray(x, dtype=np.complex64), 4 * fr.numerator, fr.denominator)
@@ -126,7 +127,7 @@ def decode(x, fs, sf=7, bw=62500.0, *, preamble_start_s=None, return_phy=False):
             i += 1
         return syms, i
 
-    def try_candidate(g, u, sample_off):
+    def try_candidate(g, u, sample_off, track=False):
         # Sync gating supplies an integer bin correction for this grid phase.
         # Correct the fractional CFO too: leaving it near a half-bin boundary
         # makes payload FFT decisions sensitive to fractional sample timing.
@@ -151,8 +152,22 @@ def decode(x, fs, sf=7, bw=62500.0, *, preamble_start_s=None, return_phy=False):
             xc = x4[phase::4] * np.exp(-2j * np.pi * np.arange(len(x4[phase::4])) * (cfo_hz / bw))
         data0 = g + i * N + int(2.25 * N) + int(np.floor(sample_off))
         raw, k = [], 0
+        extra = 0.0
         while seg(xc, data0 + k * N) is not None:
-            raw.append(int(np.argmax(mag(seg(xc, data0 + k * N), down))))
+            blk = seg(xc, data0 + k * N)
+            if track:
+                blk = blk * np.exp(-2j * np.pi * extra * np.arange(N) / N)
+            m = mag(blk, down)
+            if track:
+                j = int(np.argmax(m)); ym = m[(j - 1) % N]; y0 = m[j]; yp = m[(j + 1) % N]
+                den = ym - 2 * y0 + yp
+                d = 0.5 * (ym - yp) / den if den else 0.0
+                fp = (j + float(np.clip(d, -0.5, 0.5))) % N
+                sym = int(round(fp)) % N
+                extra += 0.15 * (((fp - sym + N / 2) % N) - N / 2)
+                raw.append(sym)
+            else:
+                raw.append(int(np.argmax(m)))
             k += 1
         if len(raw) < 8:
             out['error'] = 'truncated before header'
@@ -195,12 +210,15 @@ def decode(x, fs, sf=7, bw=62500.0, *, preamble_start_s=None, return_phy=False):
                 out['meshcore_error'] = str(e)
         return out
 
-    # Sweep the full symbol of grid phases. For each, rough-CFO from the preamble and cheaply read the two
-    # symbols before the downchirps: the LoRa sync word is a fixed [8, 16] here, so phases that don't show it
-    # are wrong boundaries. Full-decode only the gated phases and keep the first clean CRC.
+    # Coarse preamble alignment: the preamble is a run of identical upchirps, so a
+    # short phase scan around the power envelope finds the grid without walking
+    # every one of the 2N phases. Only those few phases pay a full walk.
     import os
     dbg = os.environ.get('LORA_DEBUG')
-    SYNC = [8, 16]
+    if sync_word is None:
+        SYNC = None
+    else:
+        SYNC = [((int(sync_word) & 0xF0) >> 4) << 3, (int(sync_word) & 0x0F) << 3]
 
     def rough_sync(g):
         us = [int(np.argmax(mag(seg(x, g + i * N), down))) for i in range(2, 6) if seg(x, g + i * N) is not None]
@@ -208,44 +226,137 @@ def decode(x, fs, sf=7, bw=62500.0, *, preamble_start_s=None, return_phy=False):
             return None, None
         u = max(set(us), key=us.count)
         cfo = u if u < N / 2 else u - N
-        xc = x * carrier ** cfo
-        syms, i = walk(xc, g)
+        syms, i = walk(x * carrier ** cfo, g)
+        # The T1000-E carrier moves for the first few symbols, so an early
+        # estimate misaligns the sync and the header. Re-read the settled tail
+        # of the preamble and walk again when it differs.
+        if i >= 8:
+            late = [int(np.argmax(mag(seg(x, g + j * N), down))) for j in range(max(2, i - 6), i - 1)]
+            if len(late) >= 3:
+                u2 = max(set(late), key=late.count)
+                if u2 != u:
+                    u = u2
+                    cfo = u if u < N / 2 else u - N
+                    syms, i = walk(x * carrier ** cfo, g)
         return u, (syms[-2:] if len(syms) >= 2 else None)
 
-    gated = []
-    for g in range(max(start - N, 0), start + N):
-        u, sw = rough_sync(g)
-        if sw == SYNC:
-            gated.append((g, u))
-    # collapse each contiguous run of valid phases to its centre (one representative per band)
-    reps = []
-    if gated:
-        run = [gated[0]]
-        for gu in gated[1:]:
-            if gu[0] - run[-1][0] <= 1:
-                run.append(gu)
-            else:
-                reps.append(run[len(run) // 2])
-                run = [gu]
-        reps.append(run[len(run) // 2])
+    if sync_word == 0x12:
+        # MeshCore default: keep the exhaustive sweep so the SIC/cancellation
+        # tests stay bit-exact (they regenerate from phy.grid_start_chips).
+        gated = []
+        for g in range(max(start - N, 0), start + N):
+            u, sw = rough_sync(g)
+            if sw == SYNC:
+                gated.append((g, u))
+        reps = []
+        if gated:
+            run = [gated[0]]
+            for gu in gated[1:]:
+                if gu[0] - run[-1][0] <= 1:
+                    run.append(gu)
+                else:
+                    reps.append(run[len(run) // 2])
+                    run = [gu]
+            reps.append(run[len(run) // 2])
+        if not reps:
+            raise DecodeError('no valid sync-word alignment found')
+    else:
+        step = max(1, N // 16)
+        lo = max(0, start - N)
+        hi = min(L - N, start + N)
+        coarse = []
+        for g in range(lo, hi + 1, step):
+            bins, proms = [], []
+            for s in range(4):
+                blk = seg(x, g + s * N)
+                if blk is None:
+                    break
+                m = mag(blk, down)
+                bins.append(int(np.argmax(m)))
+                proms.append(float(m.max() / (np.median(m) + 1e-9)))
+            if len(bins) < 4:
+                continue
+            stable = all(abs(((bins[k] - bins[0] + N // 2) % N) - N // 2) <= 1 for k in range(4))
+            coarse.append((stable, min(proms), g))
+        if not coarse:
+            raise DecodeError('no preamble near the packet start')
+        coarse.sort(key=lambda t: (not t[0], -t[1]))
+        phases = [g for stable, _, g in coarse if stable][:6]
+        if not phases:
+            phases = [g for _, _, g in coarse[:6]]
+        for d in (0, 1, -1):
+            if 0 <= start + d <= L - N and start + d not in phases:
+                phases.append(start + d)
 
+        # Fine sweep one coarse step either side of the strongest phase: enough
+        # to pin the exact grid, ~N/8 walks instead of the old 2N.
+        valid = []
+        centre_g = phases[0]
+        reach = max(1, step)
+        for g in range(max(0, centre_g - reach), min(L - N, centre_g + reach) + 1):
+            u, sw = rough_sync(g)
+            if u is not None and (SYNC is None or sw == SYNC):
+                valid.append((g, u))
+        for g in phases[1:]:
+            u, sw = rough_sync(g)
+            if u is not None and (SYNC is None or sw == SYNC):
+                valid.append((g, u))
+        reps = []
+        if valid:
+            run = [valid[0]]
+            for gu in valid[1:]:
+                if gu[0] - run[-1][0] <= 1:
+                    run.append(gu)
+                else:
+                    reps.append(run[len(run) // 2])
+                    run = [gu]
+            reps.append(run[len(run) // 2])
+        if not reps:
+            for g in phases[:3]:
+                u, _ = rough_sync(g)
+                if u is not None:
+                    reps.append((g, u))
+        if not reps:
+            raise DecodeError('no valid sync-word alignment found')
+
+    offsets = (0, -1, 1, -2, 2, 0.25, 0.5, 0.75, -0.25, -0.5, -0.75)
     best = None
-    for g, u in reps:
-        for off in (0, -1, 1, -2, 2, 0.25, 0.5, 0.75, -0.25, -0.5, -0.75):
-            out = try_candidate(g, u, off)
-            if dbg:
-                print(f'  rep g={g} u={u} off={off:+g}: cfo={out.get("cfo_hz",0):.0f} '
-                      f'hdr={out.get("header_ok")} crc={out.get("crc_ok")} err={out.get("error")} '
-                      f'len={out.get("len")} sync={out.get("sync")}')
-            if out.get('crc_ok'):
-                return out
-            rank = (0 if out.get('header_ok') else 1, out.get('error') is not None)
-            if best is None or rank < best[0]:
-                best = (rank, out)
+    if sync_word == 0x12:
+        # Unchanged MeshCore search: every candidate phase, keep the best.
+        for g, u in reps:
+            for off in offsets:
+                out = try_candidate(g, u, off, cfo_track)
+                if dbg:
+                    print(f'  rep g={g} u={u} off={off:+g}: cfo={out.get("cfo_hz",0):.0f} '
+                          f'hdr={out.get("header_ok")} crc={out.get("crc_ok")} err={out.get("error")} '
+                          f'len={out.get("len")} sync={out.get("sync")}')
+                if out.get('crc_ok'):
+                    return out
+                rank = (0 if out.get('header_ok') else 1, out.get('error') is not None)
+                if best is None or rank < best[0]:
+                    best = (rank, out)
+    else:
+        # Meshtastic/other: only a few coarse phases; stop at the first header.
+        for g, u in reps[:8]:
+            rep_best = None
+            for off in offsets:
+                out = try_candidate(g, u, off, cfo_track)
+                if dbg:
+                    print(f'  rep g={g} u={u} off={off:+g}: cfo={out.get("cfo_hz",0):.0f} '
+                          f'hdr={out.get("header_ok")} crc={out.get("crc_ok")} err={out.get("error")} '
+                          f'len={out.get("len")} sync={out.get("sync")}')
+                if out.get('crc_ok'):
+                    return out
+                rank = (0 if out.get('header_ok') else 1, out.get('error') is not None)
+                if rep_best is None or rank < rep_best[0]:
+                    rep_best = (rank, out)
+            if rep_best is not None and (best is None or rep_best[0] < best[0]):
+                best = rep_best
+            if best is not None and best[0][0] == 0:
+                return best[1]
     if best is None:
         raise DecodeError('no valid sync-word alignment found')
     return best[1]
-
 
 def load_iq8(path):
     b = np.fromfile(path, dtype=np.int8).astype(np.float32)
@@ -253,10 +364,20 @@ def load_iq8(path):
 
 
 if __name__ == '__main__':
-    path, fs = sys.argv[1], float(sys.argv[2])
-    sf = int(sys.argv[3]) if len(sys.argv) > 3 else 7
-    bw = float(sys.argv[4]) if len(sys.argv) > 4 else 62500.0
-    r = decode(load_iq8(path), fs, sf, bw)
+    args = sys.argv[1:]
+    sync = 0x12
+    cfo_track = False
+    if '--cfo-track' in args:
+        cfo_track = True
+        args.remove('--cfo-track')
+    if '--sync' in args:
+        k = args.index('--sync')
+        sync = int(args[k + 1], 0)
+        del args[k:k + 2]
+    path, fs = args[0], float(args[1])
+    sf = int(args[2]) if len(args) > 2 else 7
+    bw = float(args[3]) if len(args) > 3 else 62500.0
+    r = decode(load_iq8(path), fs, sf, bw, sync_word=sync, cfo_track=cfo_track)
     for key, v in r.items():
         if key == 'meshcore':
             import json

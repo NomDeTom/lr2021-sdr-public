@@ -17,16 +17,16 @@ from lora_decode import decode, DecodeError
 from meshcore_decode import summarize_packet
 
 
-def preamble_regions(data, fs, sample_format='iq8'):
+def preamble_regions(data, fs, sample_format='iq8', sf=7, bw=62500.0):
     """Find stable upchirp runs without depending on AGC output power edges."""
     if np.iscomplexobj(data):
         iq = np.asarray(data, dtype=np.complex64)
     else:
         b = np.frombuffer(data, dtype='<i2' if sample_format == 'iq16' else np.int8).astype(np.float32)
         iq = b[0::2] + 1j * b[1::2]
-    fraction = Fraction(62500 / fs).limit_denominator(64)
+    fraction = Fraction(bw / fs).limit_denominator(64)
     chips = resample_poly(iq, fraction.numerator, fraction.denominator)
-    n = 128
+    n = 1 << sf
     count = len(chips) // n
     if count < 5:
         return []
@@ -52,32 +52,33 @@ def preamble_regions(data, fs, sample_format='iq8'):
             run = i
     regions = []
     for index, start in enumerate(starts):
-        a = max(0, round((start - 2) * n / 62500 * fs))
+        a = max(0, round((start - 2) * n / bw * fs))
         end = starts[index + 1] + 1 if index + 1 < len(starts) else count + 1
-        z = min(len(iq), round(end * n / 62500 * fs))
+        z = min(len(iq), round(end * n / bw * fs))
         regions.append((a, z))
     return regions
 
 
-def decode_window(data, fs, sample_format='iq8'):
+def decode_window(data, fs, sample_format='iq8', sf=7, bw=62500.0):
     packets = []
     pair_bytes = 4 if sample_format == 'iq16' else 2
-    for a, b in preamble_regions(data, fs, sample_format):
+    for a, b in preamble_regions(data, fs, sample_format, sf, bw):
         raw = np.frombuffer(data[a * pair_bytes:b * pair_bytes], dtype='<i2' if sample_format == 'iq16' else np.int8).astype(np.float32)
         try:
-            packet = decode(raw[0::2] + 1j * raw[1::2], fs, preamble_start_s=0)
+            packet = decode(raw[0::2] + 1j * raw[1::2], fs, sf=sf, bw=bw, preamble_start_s=0)
         except DecodeError:
             continue
         if packet.get('crc_ok'):
             packet['payload'] = packet['payload'].hex()
             packet['packet_end_s'] += a / fs
             packet['packet_start_s'] = (packet['packet_end_s']
-                                        - airtime(packet['len'], cr=packet['cr'] + 4))
+                                        - airtime(packet['len'], sf=sf, bw=bw, cr=packet['cr'] + 4))
             packets.append(packet)
     return packets
 
 
-def decode_file(path, fs, done, on_packet, window_s=2, stride_s=.5, sample_format='iq8'):
+def decode_file(path, fs, done, on_packet, window_s=2, stride_s=.5, sample_format='iq8',
+                sf=7, bw=62500.0):
     if sample_format not in ('iq8', 'iq16'):
         raise ValueError('invalid IQ sample format')
     pair_bytes = 4 if sample_format == 'iq16' else 2
@@ -101,7 +102,7 @@ def decode_file(path, fs, done, on_packet, window_s=2, stride_s=.5, sample_forma
             source.seek(offset * pair_bytes)
             data = source.read(count * pair_bytes)
             result['max_lag_s'] = max(result['max_lag_s'], max(0, (available - offset - count) / fs))
-            packets = sorted(decode_window(data, fs, sample_format), key=lambda a: a['packet_end_s'])
+            packets = sorted(decode_window(data, fs, sample_format, sf, bw), key=lambda a: a['packet_end_s'])
             for packet in packets:
                 start = offset / fs + packet['packet_start_s']
                 end = offset / fs + packet['packet_end_s']
@@ -124,10 +125,13 @@ def decode_file(path, fs, done, on_packet, window_s=2, stride_s=.5, sample_forma
 
 
 class FileDecoder:
-    def __init__(self, path, fs, output=None, on_packet=None, sample_format='iq8'):
+    def __init__(self, path, fs, output=None, on_packet=None, sample_format='iq8',
+                 sf=7, bw=62500.0, window_s=2, stride_s=.5):
         self.path, self.fs, self.output = Path(path), fs, output
         self.on_packet = on_packet
         self.sample_format = sample_format
+        self.sf, self.bw = sf, bw
+        self.window_s, self.stride_s = window_s, stride_s
         self.done = threading.Event()
         self.result = None
         self.thread = threading.Thread(target=self._run, daemon=True)
@@ -140,7 +144,8 @@ class FileDecoder:
                     log.flush()
                     if self.on_packet:
                         self.on_packet(event)
-                self.result = decode_file(self.path, self.fs, self.done, packet, sample_format=self.sample_format)
+                self.result = decode_file(self.path, self.fs, self.done, packet, self.window_s,
+                                          self.stride_s, self.sample_format, self.sf, self.bw)
         except Exception as e:
             self.result = dict(error=repr(e))
 

@@ -105,8 +105,10 @@ def capture(argv=None):
                 if a.decode:
                     nonlocal decoder
                     from decode_continuous import FileDecoder, print_packet
+                    bw_hz = radio['bandwidth_hz'] or 62500
+                    window_s = max(2.0, ((1 << a.sf) / bw_hz) * 300)
                     decoder = FileDecoder(directory / 'iq.bin', rate, directory / 'packets.jsonl', print_packet,
-                                          sample_format=sf)
+                                          sample_format=sf, sf=a.sf, bw=bw_hz, window_s=window_s)
                     decoder.start()
             if state['next'] is not None and h['first_pair'] != state['next']:
                 missing = h['first_pair'] - state['next']
