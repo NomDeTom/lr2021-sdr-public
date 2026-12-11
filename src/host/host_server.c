@@ -13,7 +13,7 @@ struct lrh_server {
     lrh_thread reader, worker, sender;
     lrh_mutex send_mu, mu;
     lrh_cond cv;
-    bool wake, quit, reader_done;
+    bool wake, quit, reader_done, serial;
     uint8_t *tx_buf;
 };
 static int send_cb(void *c, const uint8_t *p, size_t n)
@@ -46,6 +46,7 @@ static void *reader(void *c)
     while(!lr2021_bridge_server_exit_requested(&s->srv)) {
         long n=lrh_read(s->fd,buf,sizeof(buf));
         if(n==LRH_AGAIN)continue;
+        if(n==0 && s->serial)continue;
         if(n<=0)break;
         lr2021_bridge_server_input(&s->srv,buf,(size_t)n);
     }
@@ -82,11 +83,12 @@ static void *sender(void *c)
     }
     return NULL;
 }
-lrh_server *lrh_server_start(lrh_fd fd, const lr2021_bridge_radio *radio, size_t tx_capacity)
+lrh_server *lrh_server_start_serial(lrh_fd fd, const lr2021_bridge_radio *radio, size_t tx_capacity,
+                                    bool serial)
 {
     lrh_server *s=calloc(1,sizeof(*s));
     if(!s)return NULL;
-    s->fd=fd;
+    s->fd=fd; s->serial=serial;
 #ifdef SO_NOSIGPIPE
     int one=1; setsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&one,sizeof(one)); /* macOS has no MSG_NOSIGNAL */
 #endif
@@ -100,6 +102,10 @@ lrh_server *lrh_server_start(lrh_fd fd, const lr2021_bridge_radio *radio, size_t
     lrh_thread_start(&s->reader,reader,s);
     return s;
 }
+lrh_server *lrh_server_start(lrh_fd fd, const lr2021_bridge_radio *radio, size_t tx_capacity)
+{
+    return lrh_server_start_serial(fd,radio,tx_capacity,false);
+}
 void lrh_server_wait(lrh_server *s)
 {
     if(!s)return;
@@ -109,6 +115,10 @@ void lrh_server_wait(lrh_server *s)
 }
 int lrh_server_tune(lrh_server *s, unsigned max_read, unsigned check_bytes)
 { return s ? lr2021_bridge_server_tune(&s->srv,max_read,check_bytes) : -1; }
+int lrh_server_predict(lrh_server *s, unsigned level_every)
+{ return s ? lr2021_bridge_server_predict(&s->srv,level_every) : -1; }
+int lrh_server_gain_every(lrh_server *s, unsigned gain_every)
+{ return s ? lr2021_bridge_server_gain_every(&s->srv,gain_every) : -1; }
 void lrh_server_free(lrh_server *s)
 {
     if(!s)return;

@@ -1,0 +1,20 @@
+[Unit]
+Description=LR2021 SDR bridge (Linux SPI host)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Dedicated service account with access to the gpio group.
+User=lr2021
+SupplementaryGroups=gpio
+ExecStart=/usr/local/bin/lr2021_bridge_local -d lyra=1 -a 0.0.0.0 -p 51021
+Restart=on-failure
+RestartSec=2
+Nice=-10
+# Optional: lets lrh_thread_realtime() use SCHED_FIFO; it falls back quietly.
+AmbientCapabilities=CAP_SYS_NICE
+CapabilityBoundingSet=CAP_SYS_NICE
+
+[Install]
+WantedBy=multi-user.target

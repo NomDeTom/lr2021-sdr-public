@@ -73,12 +73,18 @@ int lrh_poll_read(lrh_fd, unsigned timeout_ms);
  * or sends BYE. */
 typedef struct lrh_server lrh_server;
 lrh_server *lrh_server_start(lrh_fd fd, const lr2021_bridge_radio *, size_t tx_capacity);
+/* serial: a tty can return 0 on a read timeout without meaning EOF. */
+lrh_server *lrh_server_start_serial(lrh_fd fd, const lr2021_bridge_radio *, size_t tx_capacity, bool serial);
 void lrh_server_wait(lrh_server *);
 void lrh_server_free(lrh_server *);
 int lrh_server_tune(lrh_server *, unsigned max_read, unsigned check_bytes);
+int lrh_server_predict(lrh_server *, unsigned level_every);
+int lrh_server_gain_every(lrh_server *, unsigned gain_every);
 
 /* Linux spidev + libgpiod bus; NULL context on other systems. */
 void *lrh_spidev_open(lr2021_iq_bus *, const lr2021_host_args *, char *err, size_t n);
 void lrh_spidev_close(void *);
 int lrh_parse_board(const lr2021_host_args *, lr2021_iq_board *);
+/* Luckfox Lyra Zero W local-backend defaults (spidev0.0, gpiochip0 14/17). */
+void lrh_lyra_defaults(lr2021_host_args *);
 #endif

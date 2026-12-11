@@ -44,7 +44,7 @@ int lrh_parse_board(const lr2021_host_args *a, lr2021_iq_board *b)
 #include <unistd.h>
 
 typedef struct {
-    int spi; uint32_t hz;
+    int spi; uint32_t hz, fast_hz;
 #ifdef LR2021_GPIOD_V2
     struct gpiod_chip *chip; struct gpiod_line_request *req;
 #else
@@ -59,7 +59,7 @@ static int transfer(void *c, uint8_t *b, size_t n)
     struct spi_ioc_transfer t;
     memset(&t,0,sizeof(t));
     t.tx_buf=(uintptr_t)b; t.rx_buf=(uintptr_t)b; t.len=(uint32_t)n;
-    t.speed_hz=d->hz; t.bits_per_word=8;
+    t.speed_hz=(d->fast_hz && n>32)?d->fast_hz:d->hz; t.bits_per_word=8;
     return ioctl(d->spi,SPI_IOC_MESSAGE(1),&t)<0 ? -1 : 0;
 }
 #ifdef LR2021_GPIOD_V2
@@ -104,7 +104,7 @@ void *lrh_spidev_open(lr2021_iq_bus *bus, const lr2021_host_args *a, char *err, 
     spidev *d=calloc(1,sizeof(*d));
     if(!d)return NULL;
     d->spi=open(a->spidev,O_RDWR);
-    d->hz=a->spi_hz?a->spi_hz:16000000; d->reset_line=(unsigned)a->reset_line; d->busy_line=(unsigned)a->busy_line;
+    d->hz=a->spi_hz?a->spi_hz:16000000; d->fast_hz=a->spi_hz_fast; d->reset_line=(unsigned)a->reset_line; d->busy_line=(unsigned)a->busy_line;
     uint8_t mode=SPI_MODE_0, bits=8;
     if(d->spi<0 || ioctl(d->spi,SPI_IOC_WR_MODE,&mode)<0 || ioctl(d->spi,SPI_IOC_WR_BITS_PER_WORD,&bits)<0 ||
        ioctl(d->spi,SPI_IOC_WR_MAX_SPEED_HZ,&d->hz)<0) {

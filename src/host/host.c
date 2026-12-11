@@ -47,7 +47,7 @@ void lr2021_host_args_init(lr2021_host_args *a)
 {
     memset(a,0,sizeof(*a));
     a->baud=LR2021_HOST_DEFAULT_BAUD; a->boot_ms=1200; a->port=LR2021_BRIDGE_TCP_PORT;
-    a->reset_line=a->busy_line=-1; a->spi_hz=16000000; a->tcxo_ticks=32768;
+    a->reset_line=a->busy_line=-1; a->spi_hz=16000000; a->spi_hz_fast=0; a->tcxo_ticks=32768;
     a->sim_pattern=-1; a->sim_tone_hz=0; a->timeout_ms=2000;
 }
 static int number(const char *v, unsigned long max, unsigned long *out)
@@ -64,6 +64,10 @@ int lr2021_host_args_set(lr2021_host_args *a, const char *k, const char *v)
     unsigned long n;
     if(!strcmp(k,"serial"))return copy(a->serial,sizeof(a->serial),v);
     if(!strcmp(k,"host"))return copy(a->host,sizeof(a->host),v);
+    if(!strcmp(k,"lyra")) {
+        if(strcmp(v,"1") && strcmp(v,"on"))return -1;
+        lrh_lyra_defaults(a); return 0;
+    }
     if(!strcmp(k,"spidev"))return copy(a->spidev,sizeof(a->spidev),v);
     if(!strcmp(k,"gpiochip"))return copy(a->gpiochip,sizeof(a->gpiochip),v);
     if(!strcmp(k,"tcxo"))return copy(a->tcxo,sizeof(a->tcxo),v);
@@ -83,7 +87,8 @@ int lr2021_host_args_set(lr2021_host_args *a, const char *k, const char *v)
     if(!strcmp(k,"baud"))u=&a->baud;
     else if(!strcmp(k,"boot_ms")){ u=&a->boot_ms; max=10000; }
     else if(!strcmp(k,"port")){ u=&a->port; max=65535; }
-    else if(!strcmp(k,"spi_hz")){ u=&a->spi_hz; max=16000000; }
+    else if(!strcmp(k,"spi_hz")){ u=&a->spi_hz; max=50000000; } /* allow Lyra overclock tests */
+    else if(!strcmp(k,"spi_hz_fast")){ u=&a->spi_hz_fast; max=50000000; }
     else if(!strcmp(k,"tcxo_ticks"))u=&a->tcxo_ticks;
     else if(!strcmp(k,"timeout_ms")){ u=&a->timeout_ms; max=60000; }
     else if(!strcmp(k,"tone")){ if(number(v,UINT32_MAX,&n))return -1; a->sim_tone_hz=(uint32_t)n; return 0; }

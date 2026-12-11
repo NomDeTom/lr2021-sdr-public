@@ -67,7 +67,7 @@ def configure(a):
 
 
 def stream_frames(b, a, fmt, stop, on_frame):
-    b.rx_start(int(a.seconds * 1000) if a.seconds else 0, fmt)
+    b.rx_start(int(a.seconds * 1000) if a.seconds else 0, fmt, capacity=a.fifo)
     started = time.monotonic()
     stop_sent = False
     while True:
@@ -289,6 +289,8 @@ def parser(cmd):
     p.add_argument('--code', type=int, default=17, help='FSK RX filter code for sources 0, 1 and 6')
     p.add_argument('--rate', type=int, default=250000, help='output rate for sources 0 and 6')
     p.add_argument('--cs12', action='store_true', help='CS12 for source 2 on slow links')
+    p.add_argument('--fifo', type=int, choices=(256, 1024), default=1024,
+                   help='radio FIFO bytes: 256 legacy, 1024 extended (clobbers CalibFE)')
     p.add_argument('--seconds', type=float, default=60, help='0 = until Ctrl-C')
     if cmd == 'capture':
         p.add_argument('--out', default='captures/continuous')

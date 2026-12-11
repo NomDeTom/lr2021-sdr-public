@@ -22,13 +22,14 @@ typedef struct {
     int backend;                /* 0: chosen from the fields set below */
     char serial[256];           /* serial=/dev/ttyACM0 */
     unsigned baud, boot_ms;     /* bridge baud; wait after opening the port */
-    char host[256];             /* host=192.168.4.1 */
+    char host[256];             /* host=HOST */
     unsigned port;              /* port=51021 */
     /* local backend (Linux) */
     char spidev[128];           /* spidev=/dev/spidev0.0 */
     char gpiochip[128];         /* gpiochip=gpiochip0 or /dev/gpiochip0 */
     int reset_line, busy_line;  /* line offsets on gpiochip */
     unsigned spi_hz;            /* default 16000000 */
+    unsigned spi_hz_fast;       /* >0: speed for transfers over 32 bytes */
     char tcxo[8];               /* off, 1.6 .. 3.3 */
     unsigned tcxo_ticks;
     char rfsw[96];              /* dio:modes[:pull],... see lr2021_iq_rfsw */
