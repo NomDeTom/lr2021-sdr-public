@@ -90,6 +90,7 @@ answers.
 | `input_code=17` | any | FSK RX filter code used with the raw routes; default 17 |
 | `spidev=/dev/spidev0.0` | local | the chip on this host's SPI bus |
 | `gpiochip=gpiochip0`, `reset=N`, `busy=N` | local | GPIO lines for NRESET (output) and BUSY (input) |
+| `reset_chip=gpiochip1`, `busy_chip=gpiochip0` | local | GPIO chip for each line when they differ; each defaults to `gpiochip=` |
 | `spi_hz=16000000` | local | SPI clock |
 | `tcxo=3.3`, `tcxo_ticks=32768` | local | TCXO voltage (`off`, 1.6 ... 3.3) and start-up delay |
 | `rfsw=8:6,10:0` | local | RF switch table, `dio:modes[:pull]`; modes bits standby, RX LF, TX LF, RX HF, TX HF |

@@ -16,6 +16,14 @@ Learn what the radio can do, pick a setup, or follow an experiment from waveform
 | Can I use it with SDR++, SDR# or another rtl_tcp client? | [rtl_tcp server](rtl-tcp.md) |
 | Where are the measurements and discoveries? | [Research index](research.md) |
 
+## Linux SPI host
+
+The LR2021 on a Linux `spidev` host, with the Luckfox Lyra as the tested host.
+Start here: [Linux quickstart](linux/quickstart.md) ·
+[Linux SPI host overview](linux/README.md) ·
+[Capture and timing](linux/capture.md) ·
+[Decoder and analysis tools](linux/decode.md).
+
 ## Technical reference
 
 [Technical overview](technical-overview.md) · [RX protocol](protocol.md) · [Bridge protocol](bridge-protocol.md) · [Porting](porting.md) · [Console commands](console.md) · [Debug console](debug-console.md) · [LoRa software receiver](lora-software-receiver.md) · [Undocumented commands](undocumented-commands.md) · [ROM and memory map](rom-and-memory.md) · [Continuous capture](continuous.md) · [TX setup and commands](tx-playback.md)
